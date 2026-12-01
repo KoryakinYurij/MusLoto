@@ -1,0 +1,182 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Manrope', system-ui, -apple-system, sans-serif;
+    --font-body: 'Golos Text', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* ============================================================
+       Material Design 3 — Dark Tonal Color System (DJ Live Console)
+       Seeded from Live-Audio Emerald + Warm Stage Gold
+       ============================================================ */
+    --md-sys-color-surface-container-lowest: #0b0f0d;
+    --md-sys-color-surface: #101412;
+    --md-sys-color-surface-container-low: #171c19;
+    --md-sys-color-surface-container: #1d2320;
+    --md-sys-color-surface-container-high: #272e2a;
+    --md-sys-color-surface-container-highest: #323a35;
+
+    --md-sys-color-on-surface: #e1e3df;
+    --md-sys-color-on-surface-variant: #bfc9c2;
+    --md-sys-color-outline: #89938c;
+    --md-sys-color-outline-variant: #3f4943;
+
+    /* Primary (Live On-Air Emerald) */
+    --md-sys-color-primary: #6ddbab;
+    --md-sys-color-on-primary: #003825;
+    --md-sys-color-primary-container: #005138;
+    --md-sys-color-on-primary-container: #89f8c6;
+
+    /* Secondary (Calm Tonal Controls & Selected Segments) */
+    --md-sys-color-secondary: #b3ccc0;
+    --md-sys-color-on-secondary: #1f352c;
+    --md-sys-color-secondary-container: #354b42;
+    --md-sys-color-on-secondary-container: #cfe9dc;
+
+    /* Tertiary (Warm Concert Gold — Prep, Jingles, Display) */
+    --md-sys-color-tertiary: #f2c265;
+    --md-sys-color-on-tertiary: #422c00;
+    --md-sys-color-tertiary-container: #5f4100;
+    --md-sys-color-on-tertiary-container: #ffdea3;
+
+    /* Error (PANIC, Missing File, Destructive Actions) */
+    --md-sys-color-error: #ffb4ab;
+    --md-sys-color-on-error: #690005;
+    --md-sys-color-error-container: #93000a;
+    --md-sys-color-on-error-container: #ffdad6;
+    --md-sys-color-panic: #ba1a1a;
+    --md-sys-color-panic-hover: #d82924;
+
+    /* M3 Emphasized Decelerate Easing */
+    --md-sys-motion-easing: cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-body);
+    background-color: var(--md-sys-color-surface);
+    color: var(--md-sys-color-on-surface);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* M3 State Layer Helper (subtle tonal elevation & press response) */
+.m3-transition {
+  transition-property: background-color, border-color, color, box-shadow, transform, opacity;
+  transition-duration: 160ms;
+  transition-timing-function: var(--md-sys-motion-easing);
+}
+
+/* M3 Custom Range Slider (Active track + crisp circular thumb) */
+input[type='range'].m3-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-surface-container-highest);
+  outline: none;
+}
+
+input[type='range'].m3-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-primary);
+  border: 2px solid var(--md-sys-color-surface-container-low);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: transform 140ms var(--md-sys-motion-easing), box-shadow 140ms var(--md-sys-motion-easing);
+}
+
+input[type='range'].m3-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.15);
+  box-shadow: 0 0 0 5px rgba(109, 219, 171, 0.16);
+}
+
+input[type='range'].m3-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 6px rgba(109, 219, 171, 0.28);
+}
+
+input[type='range'].m3-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-primary);
+  border: 2px solid var(--md-sys-color-surface-container-low);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+/* Subtle M3 dark scrollbars for history and dialogs */
+.m3-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.m3-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.m3-scroll::-webkit-scrollbar-thumb {
+  background: var(--md-sys-color-outline-variant);
+  border-radius: 9999px;
+}
+
+.m3-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--md-sys-color-outline);
+}
+
+@keyframes error-flash {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(255, 180, 171, 0);
+  }
+  25%, 75% {
+    box-shadow: 0 0 0 2px rgba(255, 180, 171, 0.9);
+  }
+}
+
+.animate-error-flash {
+  animation: error-flash 0.45s ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

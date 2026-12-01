@@ -1,0 +1,10 @@
+{
+  "gameId": "game-reset",
+  "seq": 0,
+  "calledOrder": [],
+  "activeSongNumber": null,
+  "playbackPhase": "locked",
+  "showTitlesOnDisplay": true,
+  "lastCalledNumber": null,
+  "updatedAt": "2026-12-01T04:23:34.506Z"
+}

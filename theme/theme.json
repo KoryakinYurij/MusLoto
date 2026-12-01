@@ -1,0 +1,30 @@
+{
+  "id": "concert-slate-gold",
+  "name": "Концертный графит и золото",
+  "background": {
+    "type": "gradient",
+    "value": "radial-gradient(ellipse at 50% 0%, #172033 0%, #0D111A 60%, #080B12 100%)",
+    "mediaUrl": null
+  },
+  "colors": {
+    "surface": "#141B29",
+    "surfaceBorder": "rgba(255, 255, 255, 0.08)",
+    "textPrimary": "#F8FAFC",
+    "textMuted": "#94A3B8",
+    "accent": "#EAB308",
+    "accentText": "#0B0F17",
+    "calledBg": "#1A2233",
+    "calledText": "#475569",
+    "calledStrike": "#EAB308",
+    "activeBg": "#10B981",
+    "activeText": "#062118",
+    "eqStart": "#EAB308",
+    "eqEnd": "#10B981"
+  },
+  "fonts": {
+    "display": "'Manrope', sans-serif",
+    "body": "'Golos Text', sans-serif",
+    "mono": "'JetBrains Mono', monospace"
+  },
+  "borderRadius": "12px"
+}
