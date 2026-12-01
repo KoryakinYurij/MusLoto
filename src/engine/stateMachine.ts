@@ -322,6 +322,7 @@ export interface TriggerSongOptions {
   bgPauseMode: 'pause' | 'radio';
   fadeInOverrideMs?: number | null;
   forceRepeat?: boolean;
+  deferCall?: boolean;
   isValidSong: boolean;
 }
 
@@ -334,6 +335,7 @@ export function triggerSong(state: EngineState, opts: TriggerSongOptions): Trans
     bgPauseMode,
     fadeInOverrideMs,
     forceRepeat = false,
+    deferCall = false,
     isValidSong,
   } = opts;
 
@@ -390,11 +392,12 @@ export function triggerSong(state: EngineState, opts: TriggerSongOptions): Trans
     seq: base.seq + 1,
   };
 
-  // Record in calledOrder only if not already present (preserves draw order without duplicates)
-  if (!alreadyCalled) {
-    next.calledOrder = [...base.calledOrder, { n: songNumber, calledAt: nowIso }];
+  if (!deferCall) {
+    if (!alreadyCalled) {
+      next.calledOrder = [...base.calledOrder, { n: songNumber, calledAt: nowIso }];
+    }
+    next.lastCalledNumber = songNumber;
   }
-  next.lastCalledNumber = songNumber;
 
   const isSongToSong = base.phase === 'song' && base.activeSongDeck !== null;
   const targetDeck: DeckId = base.activeSongDeck === 'A' ? 'B' : 'A';
@@ -552,6 +555,7 @@ export function repeatCurrentSong(
   timings: TimingsConfig,
   bgPauseMode: 'pause' | 'radio',
   fadeInOverrideMs?: number | null,
+  deferCall = false,
 ): TransitionResult {
   if (state.activeSongNumber === null) {
     return { state, commands: [] };
@@ -563,6 +567,7 @@ export function repeatCurrentSong(
     bgPauseMode,
     fadeInOverrideMs,
     forceRepeat: true,
+    deferCall,
     isValidSong: true,
   });
 }
@@ -1059,6 +1064,20 @@ export function markCalledSilently(
       lastCalledNumber: songNumber,
       seq: state.seq + 1,
     },
+    commands: [],
+  };
+}
+
+export function confirmSongStarted(
+  state: EngineState,
+  songNumber: number,
+  nowIso = new Date().toISOString(),
+): TransitionResult {
+  if (state.phase !== 'song' || state.activeSongNumber !== songNumber) return { state, commands: [] };
+  const marked = markCalledSilently(state, songNumber, nowIso);
+  if (marked.state !== state || state.lastCalledNumber === songNumber) return marked;
+  return {
+    state: { ...state, lastCalledNumber: songNumber, seq: state.seq + 1 },
     commands: [],
   };
 }

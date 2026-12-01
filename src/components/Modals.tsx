@@ -50,13 +50,27 @@ function M3Switch({
 }
 
 export function PreflightModal({ onClose }: { onClose: () => void }) {
-  const { show, deckStatus, preflightReport, setPreflightReport } = useShowStore();
+  const { show, deckStatus, preflightReport, setPreflightReport, applyPersistedShow } = useShowStore();
   const [running, setRunning] = useState(false);
 
   const runChecks = async () => {
     setRunning(true);
+    setPreflightReport(null);
     const issues: PreflightIssue[] = [];
-    const demoMode = show.behavior.demoSoundcheckMode;
+    let checkedShow = show;
+    try {
+      const res = await fetch('/api/show', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      checkedShow = (await res.json()) as ShowConfig;
+      applyPersistedShow(checkedShow);
+    } catch {
+      issues.push({
+        severity: 'error',
+        scope: 'audio',
+        message: 'Не удалось сверить файлы на диске. Повторите проверку.',
+      });
+    }
+    const demoMode = checkedShow.behavior.demoSoundcheckMode;
 
     let songsWithFiles = 0;
     let songsWithValidCue = 0;
@@ -64,7 +78,7 @@ export function PreflightModal({ onClose }: { onClose: () => void }) {
     let seekChecksPassed = 0;
     let seekChecksTotal = 0;
 
-    for (const song of show.songs) {
+    for (const song of checkedShow.songs) {
       if (song.fileExists) {
         songsWithFiles++;
       } else if (!demoMode) {
@@ -116,8 +130,8 @@ export function PreflightModal({ onClose }: { onClose: () => void }) {
       }
     }
 
-    const bgReady = show.background.filter((b) => b.fileExists || demoMode).length;
-    if (bgReady === 0) {
+    const bgReady = checkedShow.background.filter((b) => b.fileExists).length;
+    if (bgReady === 0 && !demoMode) {
       issues.push({
         severity: 'error',
         scope: 'background',
@@ -125,8 +139,8 @@ export function PreflightModal({ onClose }: { onClose: () => void }) {
       });
     }
 
-    const jinglesReady = show.jingles.filter((j) => j.fileExists || demoMode).length;
-    if (jinglesReady === 0) {
+    const jinglesReady = checkedShow.jingles.filter((j) => j.fileExists).length;
+    if (jinglesReady === 0 && !demoMode) {
       issues.push({
         severity: 'warn',
         scope: 'jingle',
@@ -142,20 +156,20 @@ export function PreflightModal({ onClose }: { onClose: () => void }) {
       });
     }
 
-    if (demoMode && songsWithFiles === 0) {
+    if (demoMode) {
       issues.push({
         severity: 'warn',
         scope: 'audio',
-        message: 'Активен режим саундчека (синтезированный звук). Перед живым шоу загрузите 90 MP3 и выполните prepare-media.',
+        message: `Саундчек включён. Подключено ${songsWithFiles} из ${checkedShow.songs.length} песен. Перед шоу выключите саундчек и повторите проверку.`,
       });
     }
 
     const hasErrors = issues.some((i) => i.severity === 'error');
     const report: PreflightReport = {
       checkedAt: new Date().toLocaleTimeString('ru-RU'),
-      ok: !hasErrors,
+      ok: !demoMode && !hasErrors,
       demoMode,
-      songsChecked: show.songs.length,
+      songsChecked: checkedShow.songs.length,
       songsWithFiles,
       songsWithValidCue,
       songsCbrVerified,
@@ -172,9 +186,7 @@ export function PreflightModal({ onClose }: { onClose: () => void }) {
   };
 
   useEffect(() => {
-    if (!preflightReport) {
-      void runChecks();
-    }
+    void runChecks();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -227,7 +239,9 @@ export function PreflightModal({ onClose }: { onClose: () => void }) {
                   )}
                   <div>
                     <div className="font-display text-sm font-bold">
-                      {preflightReport.ok ? 'Готово к запуску' : 'Обнаружены проблемы перед шоу'}
+                    {preflightReport.ok
+                      ? 'Готово к запуску'
+                      : preflightReport.demoMode ? 'Саундчек — готовность к шоу не подтверждена' : 'Обнаружены проблемы перед шоу'}
                     </div>
                     <div className="text-xs opacity-85 mt-0.5">
                       Выход: {preflightReport.outputDeviceLabel} · Лимитер:{' '}
@@ -490,6 +504,8 @@ export function MdImportModal({ onClose }: { onClose: () => void }) {
 
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const { show, saveShowConfig, showToast } = useShowStore();
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(false);
   const [draft, setDraft] = useState<ShowConfig>(() => JSON.parse(JSON.stringify(show)) as ShowConfig);
   const [devices, setDevices] = useState<AudioOutputDeviceInfo[]>([]);
   const [sinkSupported, setSinkSupported] = useState(false);
@@ -522,12 +538,20 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   }, []);
 
   const handleSave = async () => {
-    const selectedMain = devices.find((d) => d.deviceId === draft.behavior.outputDeviceId);
-    if (draft.behavior.outputDeviceId !== show.behavior.outputDeviceId) {
-      await audioEngine.setOutputDevice(draft.behavior.outputDeviceId, selectedMain?.label);
+    setSaving(true);
+    setSaveError(false);
+    if (!(await saveShowConfig(draft))) {
+      setSaveError(true);
+      setSaving(false);
+      return;
     }
-    await saveShowConfig(draft);
-    showToast('success', 'Настройки сохранены в show.json (создан бэкап).');
+    const selectedMain = devices.find((d) => d.deviceId === draft.behavior.outputDeviceId);
+    if (draft.behavior.outputDeviceId !== show.behavior.outputDeviceId &&
+        !(await audioEngine.setOutputDevice(draft.behavior.outputDeviceId, selectedMain?.label))) {
+      showToast('warn', 'Настройки сохранены. Выбранный выход на зал недоступен.');
+    } else {
+      showToast('success', 'Настройки сохранены в show.json (создан бэкап).');
+    }
     onClose();
   };
 
@@ -626,7 +650,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                     }
                     className={fieldClass}
                   >
-                    <option value="">Системный выход по умолчанию</option>
+                    <option value="">Выберите отдельный выход для PFL</option>
                     {devices.map((d) => (
                       <option key={d.deviceId} value={d.deviceId}>
                         {d.label}
@@ -885,9 +909,11 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-[var(--md-sys-color-outline-variant)]/40">
+          {saveError && <p role="alert" className="mr-auto text-xs text-[var(--md-sys-color-error)]">Настройки не сохранены. Повторите сохранение.</p>}
           <button
             type="button"
             onClick={onClose}
+            disabled={saving}
             className="h-9 px-4 rounded-full hover:bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-primary)] text-xs font-semibold m3-transition cursor-pointer"
           >
             Отмена
@@ -895,10 +921,11 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             onClick={() => void handleSave()}
-            className="h-9 flex items-center gap-1.5 px-5 rounded-full bg-[var(--md-sys-color-primary)] hover:brightness-105 text-[var(--md-sys-color-on-primary)] text-xs font-bold m3-transition cursor-pointer"
+            disabled={saving}
+            className="h-9 flex items-center gap-1.5 px-5 rounded-full bg-[var(--md-sys-color-primary)] hover:brightness-105 text-[var(--md-sys-color-on-primary)] text-xs font-bold m3-transition cursor-pointer disabled:opacity-45"
           >
             <Save className="w-3.5 h-3.5" />
-            <span>Сохранить настройки</span>
+            <span>{saving ? 'Сохранение…' : 'Сохранить настройки'}</span>
           </button>
         </div>
       </div>

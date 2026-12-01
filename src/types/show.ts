@@ -60,7 +60,7 @@ export interface BehaviorConfig {
   showTitlesOnDisplay: boolean;
   demoSoundcheckMode: boolean; // synthesized audio fallback when MP3 files are absent
   outputDeviceId: string; // '' = system default
-  pflDeviceId: string; // '' = system default
+  pflDeviceId: string; // '' = preview disabled until an explicit output is selected
   activeTheme: string;
   showDiagnosticsOverlay: boolean;
 }

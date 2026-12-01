@@ -12,6 +12,7 @@ import {
 } from '../types/show';
 import {
   advanceClock,
+  confirmSongStarted,
   createInitialEngineState,
   finishJingle,
   markCalledSilently,
@@ -29,7 +30,7 @@ import {
   unmarkCalledNumber,
   type EngineState,
 } from '../engine/stateMachine';
-import { audioEngine, type AudioDeckStatus } from '../engine/audioEngine';
+import { audioEngine, pflEngine, type AudioDeckStatus } from '../engine/audioEngine';
 import { LottoSyncClient } from '../sync/syncChannel';
 
 const LOCAL_GAME_KEY = 'musical-lotto-game-state-v1';
@@ -92,7 +93,7 @@ interface ShowStore {
   toggleShowTitlesOnDisplay: () => Promise<void>;
   updateSong: (song: SongEntry) => Promise<void>;
   applyPersistedShow: (persisted: ShowConfig) => void;
-  saveShowConfig: (nextShow: ShowConfig) => Promise<void>;
+  saveShowConfig: (nextShow: ShowConfig) => Promise<boolean>;
   setPreflightReport: (report: PreflightReport | null) => void;
   refreshDeckStatus: () => void;
   broadcastCurrentSnapshot: () => void;
@@ -115,7 +116,7 @@ function buildSnapshot(
   bannerVisible: boolean,
   bannerSongNumber: number | null,
 ): DisplaySnapshot {
-  const displayNumber = engine.activeSongNumber ?? (bannerVisible ? bannerSongNumber : null);
+  const displayNumber = bannerVisible ? bannerSongNumber : null;
   const song =
     displayNumber !== null
       ? show.songs.find((s) => s.n === displayNumber) ?? null
@@ -134,20 +135,20 @@ function buildSnapshot(
           displayLabel: song.artist ? `${song.artist} — ${song.title}` : song.title,
         }
       : null,
-    playbackPhase: engine.phase,
+    playbackPhase: engine.phase === 'song' && !bannerVisible ? 'background' : engine.phase,
     showTitlesOnDisplay: show.behavior.showTitlesOnDisplay,
     bannerVisible: bannerVisible && song !== null,
     updatedAt: new Date().toISOString(),
   };
 }
 
-function persistGameState(show: ShowConfig, engine: EngineState, gameId: string) {
+function persistGameState(show: ShowConfig, engine: EngineState, gameId: string, songStarted = false) {
   const payload: GameState = {
     gameId,
     seq: engine.seq,
     calledOrder: engine.calledOrder,
-    activeSongNumber: engine.activeSongNumber,
-    playbackPhase: engine.phase,
+    activeSongNumber: songStarted ? engine.activeSongNumber : null,
+    playbackPhase: engine.phase === 'song' && !songStarted ? 'background' : engine.phase,
     showTitlesOnDisplay: show.behavior.showTitlesOnDisplay,
     lastCalledNumber: engine.lastCalledNumber,
     updatedAt: new Date().toISOString(),
@@ -260,6 +261,24 @@ export const useShowStore = create<ShowStore>((set, get) => ({
     audioEngine.setCallbacks({
       onSongNaturalEnd: () => {
         void get().stopSong();
+      },
+      onSongStarted: (songNumber) => {
+        const s = get();
+        if (s.engine.phase !== 'song' || s.engine.activeSongNumber !== songNumber) return;
+        const { state } = confirmSongStarted(s.engine, songNumber);
+        set({ engine: state, bannerVisible: true, bannerSongNumber: songNumber });
+        persistGameState(s.show, state, s.gameId, true);
+        get().broadcastCurrentSnapshot();
+      },
+      onSongFailed: (songNumber) => {
+        const s = get();
+        if (s.engine.phase !== 'song' || s.engine.activeSongNumber !== songNumber) return;
+        const res = stopSongToBackground(s.engine, audioEngine.getCurrentTime(), s.show.timings, s.show.behavior.bgPauseMode);
+        set({ engine: res.state, bannerVisible: false, bannerSongNumber: null });
+        void audioEngine.executeCommands(res.commands);
+        persistGameState(s.show, res.state, s.gameId);
+        get().broadcastCurrentSnapshot();
+        get().showToast('error', `Песня №${songNumber}: ошибка воспроизведения. Проверьте файл и точку старта.`);
       },
       onJingleEnd: (instanceId) => {
         const s = get();
@@ -395,6 +414,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
       bgPauseMode: latest.show.behavior.bgPauseMode,
       fadeInOverrideMs: song.fadeInMs,
       forceRepeat,
+      deferCall: true,
       isValidSong: true,
     });
 
@@ -413,19 +433,17 @@ export const useShowStore = create<ShowStore>((set, get) => ({
       engine: res.state,
       inputBuffer: '',
       inputFlashError: false,
-      bannerVisible: true,
-      bannerSongNumber: n,
+      bannerVisible: false,
+      bannerSongNumber: null,
     });
 
     await audioEngine.executeCommands(res.commands, pressPerfNow);
-    persistGameState(latest.show, res.state, latest.gameId);
-    get().broadcastCurrentSnapshot();
   },
 
   stopSong: async () => {
     const s = get();
     if (s.engine.phase !== 'song') return;
-    const lingeringSongNum = s.engine.activeSongNumber;
+    const lingeringSongNum = s.bannerVisible ? s.bannerSongNumber : null;
     const now = audioEngine.getCurrentTime();
     const res = stopSongToBackground(s.engine, now, s.show.timings, s.show.behavior.bgPauseMode);
     set({ engine: res.state, bannerVisible: lingeringSongNum !== null, bannerSongNumber: lingeringSongNum });
@@ -455,13 +473,15 @@ export const useShowStore = create<ShowStore>((set, get) => ({
       s.show.timings,
       s.show.behavior.bgPauseMode,
       song?.fadeInMs,
+      true,
     );
-    set({ engine: res.state, bannerVisible: true, bannerSongNumber: res.state.activeSongNumber });
+    if (bannerHideTimer) clearTimeout(bannerHideTimer);
+    set({ engine: res.state, bannerVisible: false, bannerSongNumber: null });
     await audioEngine.executeCommands(res.commands, pressPerfNow);
-    get().broadcastCurrentSnapshot();
   },
 
   panic: async () => {
+    pflEngine.stop();
     const s = get();
     if (s.engine.phase === 'locked') return;
     const now = audioEngine.getCurrentTime();
@@ -530,7 +550,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
     const removed = s.engine.calledOrder[s.engine.calledOrder.length - 1];
     const res = undoLastCalled(s.engine);
     set({ engine: res.state });
-    persistGameState(s.show, res.state, s.gameId);
+    persistGameState(s.show, res.state, s.gameId, s.bannerVisible);
     get().broadcastCurrentSnapshot();
     get().showToast('info', `Снята отметка с бочонка №${removed.n} (звук не прерван).`);
   },
@@ -540,7 +560,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
     const res = unmarkCalledNumber(s.engine, n);
     if (res.state === s.engine) return;
     set({ engine: res.state });
-    persistGameState(s.show, res.state, s.gameId);
+    persistGameState(s.show, res.state, s.gameId, s.bannerVisible);
     get().broadcastCurrentSnapshot();
     get().showToast('info', `Снята отметка с бочонка №${n} (звук не прерван).`);
   },
@@ -550,7 +570,7 @@ export const useShowStore = create<ShowStore>((set, get) => ({
     const res = markCalledSilently(s.engine, n);
     if (res.state === s.engine) return;
     set({ engine: res.state });
-    persistGameState(s.show, res.state, s.gameId);
+    persistGameState(s.show, res.state, s.gameId, s.bannerVisible);
     get().broadcastCurrentSnapshot();
     get().showToast('info', `Бочонок №${n} отмечен на табло без запуска звука.`);
   },
@@ -577,42 +597,43 @@ export const useShowStore = create<ShowStore>((set, get) => ({
         showTitlesOnDisplay: !s.show.behavior.showTitlesOnDisplay,
       },
     };
-    await get().saveShowConfig(nextShow);
-    persistGameState(nextShow, get().engine, get().gameId);
+    if (!(await get().saveShowConfig(nextShow))) return;
+    const current = get();
+    persistGameState(current.show, current.engine, current.gameId, current.bannerVisible);
     get().broadcastCurrentSnapshot();
   },
 
   updateSong: async (song) => {
     const s = get();
     const nextSongs = s.show.songs.map((item) => (item.n === song.n ? song : item));
-    await get().saveShowConfig({ ...s.show, songs: nextSongs });
-    get().showToast('success', `Сохранены настройки трека №${song.n} (создан автобэкап).`);
+    if (await get().saveShowConfig({ ...s.show, songs: nextSongs })) {
+      get().showToast('success', `Сохранены настройки трека №${song.n} (создан автобэкап).`);
+    }
   },
 
   applyPersistedShow: (persisted) => {
+    const previous = get().show.behavior;
+    if (persisted.behavior.outputDeviceId !== previous.outputDeviceId ||
+        persisted.behavior.pflDeviceId !== previous.pflDeviceId) pflEngine.stop();
     audioEngine.setShowConfig(persisted);
     set({ show: persisted });
     get().broadcastCurrentSnapshot();
   },
 
   saveShowConfig: async (nextShow) => {
-    audioEngine.setShowConfig(nextShow);
-    set({ show: nextShow });
     try {
       const res = await fetch('/api/show', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(nextShow),
       });
-      if (res.ok) {
-        const persisted = (await res.json()) as ShowConfig;
-        audioEngine.setShowConfig(persisted);
-        set({ show: persisted });
-      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      get().applyPersistedShow((await res.json()) as ShowConfig);
+      return true;
     } catch {
-      get().showToast('warn', 'Не удалось записать show.json на сервер.');
+      get().showToast('error', 'Настройки не сохранены. Повторите сохранение.');
+      return false;
     }
-    get().broadcastCurrentSnapshot();
   },
 
   setPreflightReport: (report) => set({ preflightReport: report }),

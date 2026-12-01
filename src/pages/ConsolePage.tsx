@@ -44,7 +44,7 @@ export function ConsolePage() {
   const [displayLinkHint, setDisplayLinkHint] = useState(false);
   const [activeView, setActiveView] = useState<'console' | 'display'>('console');
 
-  const lastEscRef = useRef<number>(0);
+  const lastEscRef = useRef<number | null>(null);
 
   useEffect(() => {
     void hydrate();
@@ -70,6 +70,25 @@ export function ConsolePage() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [engine.phase, engine.calledOrder.length]);
 
+  // Capture emergency Escape before search, editor and dialogs handle the key.
+  useEffect(() => {
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.repeat) return;
+      const now = performance.now();
+      const previous = lastEscRef.current;
+      lastEscRef.current = now;
+      clearInput();
+      if (useShowStore.getState().engine.panicActive || (previous !== null && now - previous <= 700)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        lastEscRef.current = null;
+        void panic();
+      }
+    };
+    window.addEventListener('keydown', onEscape, true);
+    return () => window.removeEventListener('keydown', onEscape, true);
+  }, [clearInput, panic]);
+
   // Global keyboard controller (layout-independent via e.code for Russian/English parity)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -91,26 +110,6 @@ export function ConsolePage() {
           target.tagName === 'SELECT' ||
           target.isContentEditable)
       ) {
-        return;
-      }
-
-      // Single Esc clears input buffer ONLY; double Esc within 700ms triggers PANIC;
-      // If soft PANIC fade is already running, a single extra Esc immediately triggers Hard Kill!
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        const now = performance.now();
-        clearInput();
-        if (engine.panicActive) {
-          lastEscRef.current = 0;
-          void panic();
-          return;
-        }
-        if (now - lastEscRef.current <= 700) {
-          lastEscRef.current = 0;
-          void panic();
-        } else {
-          lastEscRef.current = now;
-        }
         return;
       }
 
@@ -207,15 +206,12 @@ export function ConsolePage() {
     mdImportOpen,
     settingsOpen,
     workspaceMode,
-    engine.panicActive,
     show.jingles,
     appendDigit,
     backspaceDigit,
-    clearInput,
     submitInputBuffer,
     stopSong,
     repeatSong,
-    panic,
     returnBg,
     nextBg,
     fireJingle,

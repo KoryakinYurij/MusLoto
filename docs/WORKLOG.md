@@ -1,5 +1,27 @@
 # Worklog (Newest-First)
 
+## 2026-12-01 — Source handoff (M10)
+- Added a README covering installation, Windows packaging, local audio placement, and the reasons for the console reliability changes.
+- Keep all local `media/` outside Git. The public source keeps the catalog, timing lists, Windows launcher, and build scripts so another developer can reproduce the application and test it in soundcheck mode.
+
+## 2026-12-01 — Real background and mute button (M9)
+- Copied the original Chillout Deep House MP3 into both served background folders, set gain to -10.66 dB from the measured mix, and switched both show configurations out of synthetic soundcheck.
+- Added a background mute button by B and N. It remains visible at narrow widths and restores the previous background volume.
+- Verified real MP3 startup and background volume 40% → 0% → 40% at 1100 px in Chromium. The already-running console still held the old configuration in memory. Left that session open and verified on a separate local port.
+
+## 2026-12-01 — Local Loto catalog and original music (M8)
+- Archived the previous 90 entries as `data/playlist-previous-2026-12-01.txt` and copied the new source as `data/playlist-loto.md`.
+- Used the Loto HTML timing sheet for exact filename assignments and the numbered Markdown list for start times. The filename prefix `02` belongs to barrel 51, so neither sort order nor fuzzy matching was used.
+- Copied 77 MP3 and 13 FLAC originals byte-for-byte, measured durations and safe gain, and updated the active show files in the workspace and packaged Windows copy. Background, jingles, and game history were preserved.
+- Browser verification: Preflight found 90/90 files and seek points, MP3 and FLAC started at their requested positions for barrels 1, 3, 11, and 51, and the print sheet showed the updated catalog.
+
+## 2026-12-01 — DJ reliability and Windows launcher (M7)
+- Capture emergency Escape before search/editing/dialogs. Require a separate PFL output and stop preview on audio-device changes or Panic.
+- Record called numbers after successful playback. Decode/seek/start failures surface on the console and return to background without marking an unplayed number.
+- Preflight counts real media and labels soundcheck explicitly. Settings commit only after a successful server response; failed writes keep the editor open.
+- Added `MusLoto.cmd` and a packaging script. Prepared `build/MusLoto` with its own Node runtime and show data. Verified Windows resolves the same Bun 1.3.8 inside and outside Codex; used portable Bun 1.4.5 with the frozen lockfile for packaging.
+- Verification: 10/10 tests, lint, production build, Windows CMD startup and Playwright workflow, including a playable MP3 and a corrupt MP3. Physical outputs were not tested.
+
 ## 2026-11-30 — Audit Roadmap & Stage 1 Stabilization + DJ Ergonomics (M6)
 - Recorded full codebase audit, industry benchmark, and scoped roadmap in `docs/ROADMAP_AND_AUDIT.md` (explicitly deferring `/display` graphic transition + last 5 barrels, pre-made card import with automatic horizontal/diagonal/full-card winner detection, and far-future `/host`; marking card generator & digital randomizer out of scope).
 - Fixed all Stage 1 audio/state/server bugs: `elapsedFromCue` tracking on active song deck, async `playSongOnDeck` cancellation race (`playToken`), `bgVolume` stuck-at-zero flag, silent `N` in Panic + auto-advance BG state sync, 3rd `Esc` immediate Hard Kill during Panic, 2s `bannerSongNumber` linger decoupling, Prep mode PA hotkey lock, `MdImportModal` double-write, `/display` live theme reload on `show-updated`, and `prepare-media.ts` direct `ffmpeg` spawn + BG/jingles normalization.

@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Crosshair, Headphones, Play, Save, Square } from 'lucide-react';
 import { useShowStore } from '../store/useShowStore';
 import { pflEngine } from '../engine/audioEngine';
 import { formatSeconds, formatSecondsPrecise } from '../utils/mdParser';
 
 export function CueEditorDrawer() {
-  const { show, selectedPrepSong, updateSong, setSelectedPrepSong } = useShowStore();
+  const { show, selectedPrepSong, updateSong, setSelectedPrepSong, showToast } = useShowStore();
   const song = show.songs.find((s) => s.n === selectedPrepSong) ?? show.songs[0];
 
   const [artist, setArtist] = useState(song.artist);
@@ -19,6 +19,7 @@ export function CueEditorDrawer() {
   const [selectedFile, setSelectedFile] = useState<string>(song.file ?? '');
   const [availableSongFiles, setAvailableSongFiles] = useState<string[]>([]);
   const [pflPlaying, setPflPlaying] = useState(false);
+  const auditionPending = useRef(false);
   const [pflTime, setPflTime] = useState<number>(song.cue ?? 0);
   const [pflDuration, setPflDuration] = useState<number>(song.duration ?? 210);
 
@@ -52,6 +53,10 @@ export function CueEditorDrawer() {
   useEffect(() => {
     if (!pflPlaying) return;
     const id = window.setInterval(() => {
+      if (!pflEngine.isPlaying()) {
+        setPflPlaying(false);
+        return;
+      }
       setPflTime(pflEngine.getCurrentTime());
       setPflDuration(pflEngine.getDuration(song.duration ?? 210));
     }, 100);
@@ -59,15 +64,28 @@ export function CueEditorDrawer() {
   }, [pflPlaying, song.duration]);
 
   const handleAudition = async () => {
+    if (auditionPending.current) return;
+    auditionPending.current = true;
     const targetFile = selectedFile || null;
-    await pflEngine.play(
-      { ...song, file: targetFile, fileExists: Boolean(targetFile && availableSongFiles.includes(targetFile)) || song.fileExists, gainDb },
-      cue,
-      show.behavior.pflDeviceId,
-      show.behavior.demoSoundcheckMode,
-    );
-    setPflTime(cue);
-    setPflPlaying(true);
+    try {
+      const played = await pflEngine.play(
+        { ...song, file: targetFile, fileExists: Boolean(targetFile && (
+          availableSongFiles.includes(targetFile) || (targetFile === song.file && song.fileExists)
+        )), gainDb },
+        cue,
+        show.behavior.pflDeviceId,
+        show.behavior.outputDeviceId,
+        show.behavior.demoSoundcheckMode,
+      );
+      if (played) {
+        setPflTime(cue);
+        setPflPlaying(true);
+      }
+    } catch (error) {
+      showToast('error', error instanceof Error ? error.message : 'Не удалось запустить предпрослушку.');
+    } finally {
+      auditionPending.current = false;
+    }
   };
 
   const handleStopPfl = () => {
@@ -79,6 +97,7 @@ export function CueEditorDrawer() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
+      if (e.repeat || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
@@ -96,7 +115,7 @@ export function CueEditorDrawer() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pflPlaying, cue, gainDb, selectedFile, song, show.behavior.pflDeviceId, show.behavior.demoSoundcheckMode]);
+  }, [pflPlaying, cue, gainDb, selectedFile, song, availableSongFiles, show.behavior.pflDeviceId, show.behavior.outputDeviceId, show.behavior.demoSoundcheckMode]);
 
   // Stop PFL cleanly when leaving Prep mode
   useEffect(() => {

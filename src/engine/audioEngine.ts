@@ -39,6 +39,7 @@ interface SongDeckHardware {
   playingSongNumber: number | null;
   playingCue: number;
   playToken: number;
+  hasStarted: boolean;
   ready: boolean;
   demoStop?: () => void;
   demoStartedAt?: number;
@@ -62,6 +63,30 @@ type AudioClockEventKey = string;
 interface ScheduledClockEvent {
   node: ConstantSourceNode;
   cancelled: boolean;
+}
+
+function waitForMediaEvent(audio: HTMLMediaElement, event: 'loadedmetadata' | 'seeked' | 'canplay', signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      audio.removeEventListener(event, success);
+      audio.removeEventListener('error', failed);
+      signal?.removeEventListener('abort', failed);
+    };
+    const success = () => {
+      cleanup();
+      resolve();
+    };
+    const failed = () => {
+      cleanup();
+      reject(new Error('Ошибка загрузки аудио'));
+    };
+    const timer = setTimeout(failed, 4000);
+    audio.addEventListener(event, success, { once: true });
+    audio.addEventListener('error', failed, { once: true });
+    signal?.addEventListener('abort', failed, { once: true });
+    if (audio.error || signal?.aborted) failed();
+  });
 }
 
 /**
@@ -108,17 +133,23 @@ export class LottoAudioEngine {
   private outputDeviceLabel = 'Системный выход по умолчанию';
 
   private onSongNaturalEnd?: () => void;
+  private onSongStarted?: (songNumber: number) => void;
+  private onSongFailed?: (songNumber: number) => void;
   private onJingleEnd?: (instanceId: string) => void;
   private onContextAlert?: (state: AudioContextState, message: string | null) => void;
   private onBgDeckAutoAdvanced?: (nextDeck: DeckId) => void;
 
   public setCallbacks(cbs: {
     onSongNaturalEnd?: () => void;
+    onSongStarted?: (songNumber: number) => void;
+    onSongFailed?: (songNumber: number) => void;
     onJingleEnd?: (instanceId: string) => void;
     onContextAlert?: (state: AudioContextState, message: string | null) => void;
     onBgDeckAutoAdvanced?: (nextDeck: DeckId) => void;
   }) {
     this.onSongNaturalEnd = cbs.onSongNaturalEnd;
+    this.onSongStarted = cbs.onSongStarted;
+    this.onSongFailed = cbs.onSongFailed;
     this.onJingleEnd = cbs.onJingleEnd;
     this.onContextAlert = cbs.onContextAlert;
     this.onBgDeckAutoAdvanced = cbs.onBgDeckAutoAdvanced;
@@ -133,6 +164,12 @@ export class LottoAudioEngine {
 
   public getCurrentTime(): number {
     return this.ctx ? this.ctx.currentTime : performance.now() / 1000;
+  }
+
+  public getOutputDeviceId(): string | null {
+    if (!this.ctx) return null;
+    const ctx = this.ctx as AudioContext & { sinkId?: string | object };
+    return typeof ctx.sinkId === 'string' ? ctx.sinkId : '';
   }
 
   public async init(): Promise<void> {
@@ -281,8 +318,14 @@ export class LottoAudioEngine {
     fader.connect(bus);
 
     audio.addEventListener('ended', () => {
-      if (this.activeSongDeckId === id) {
+      if (this.activeSongDeckId === id && this.songDecks?.[id].hasStarted) {
         this.onSongNaturalEnd?.();
+      }
+    });
+    audio.addEventListener('error', () => {
+      const deck = this.songDecks?.[id];
+      if (this.activeSongDeckId === id && deck?.hasStarted && deck.playingSongNumber !== null) {
+        this.onSongFailed?.(deck.playingSongNumber);
       }
     });
 
@@ -298,6 +341,7 @@ export class LottoAudioEngine {
       playingSongNumber: null,
       playingCue: 0,
       playToken: 0,
+      hasStarted: false,
       ready: false,
     };
   }
@@ -642,6 +686,7 @@ export class LottoAudioEngine {
           if (deck) {
             // Invalidate any pending async load on this fading-out deck
             deck.playToken++;
+            deck.prewarmToken++;
             if (this.activeSongDeckId === cmd.deck && cmd.to <= 0.001) {
               this.activeSongDeckId = null;
             }
@@ -699,88 +744,56 @@ export class LottoAudioEngine {
     if (!this.ctx || !this.songDecks || !this.showConfig) return;
     const deck = this.songDecks[deckId];
     const song = this.showConfig.songs.find((s) => s.n === songNumber);
-    if (!song) return;
+    if (!song) {
+      this.onSongFailed?.(songNumber);
+      return;
+    }
 
     this.stopSongDeckHardware(deck);
     const myPlayToken = ++deck.playToken;
+    const isCurrent = () => deck.playToken === myPlayToken && this.activeSongDeckId === deckId;
     const cue = Math.max(0, song.cue ?? 0);
     deck.playingSongNumber = songNumber;
     deck.playingCue = cue;
 
-    const now = this.ctx.currentTime;
-    deck.trim.gain.setValueAtTime(dbToGain(song.gainDb ?? 0), now);
-
-    // Physical MP3 file path
-    if (song.file && song.fileExists) {
-      const audio = deck.audio;
-      const url = `/media/songs/${encodeURIComponent(song.file)}`;
-      const isAlreadyPrewarmed =
-        deck.prewarmedSong === songNumber &&
-        Math.abs(audio.currentTime - cue) <= 0.35 &&
-        audio.readyState >= 2;
-
-      if (!isAlreadyPrewarmed) {
-        const token = ++deck.prewarmToken;
-        deck.prewarmedSong = songNumber;
-        deck.prewarmedCue = cue;
-        audio.src = url;
-        audio.load();
-        await new Promise<void>((resolve) => {
-          let settled = false;
-          const finish = () => {
-            if (settled) return;
-            settled = true;
-            resolve();
-          };
-          const onMeta = () => {
-            if (deck.prewarmToken !== token || deck.playToken !== myPlayToken) return finish();
-            const safeCue = Number.isFinite(audio.duration)
-              ? Math.min(cue, Math.max(0, audio.duration - 0.5))
-              : cue;
-            deck.playingCue = safeCue;
-            audio.addEventListener('seeked', finish, { once: true });
-            audio.currentTime = safeCue;
-          };
-          audio.addEventListener('error', finish, { once: true });
-          if (audio.readyState >= 1) onMeta();
-          else audio.addEventListener('loadedmetadata', onMeta, { once: true });
-          // Safety guard so UI never deadlocks on corrupt media
-          setTimeout(finish, 1500);
-        });
-      }
-
-      // Guard against Stop / PANIC / rapid track switch that happened while awaiting metadata/seek
-      if (deck.playToken !== myPlayToken || this.activeSongDeckId !== deckId) {
-        try {
-          audio.pause();
-        } catch {
-          // ignore
+    try {
+      deck.trim.gain.setValueAtTime(dbToGain(song.gainDb ?? 0), this.ctx.currentTime);
+      if (song.file && song.fileExists) {
+        const audio = deck.audio;
+        const url = `/media/songs/${encodeURIComponent(song.file)}`;
+        if (deck.prewarmedSong !== songNumber || audio.getAttribute('src') !== url || audio.error) {
+          ++deck.prewarmToken;
+          deck.prewarmedSong = songNumber;
+          deck.prewarmedCue = cue;
+          audio.src = url;
+          audio.load();
         }
-        return;
-      }
+        if (audio.readyState < 1) await waitForMediaEvent(audio, 'loadedmetadata');
+        if (!isCurrent()) return;
+        if (Number.isFinite(audio.duration) && cue >= audio.duration) throw new Error('Cue beyond end');
+        if (audio.seeking || Math.abs(audio.currentTime - cue) > 0.05) {
+          audio.currentTime = cue;
+          if (audio.seeking) await waitForMediaEvent(audio, 'seeked');
+        }
+        if (!isCurrent()) return;
+        if (audio.readyState < 3) await waitForMediaEvent(audio, 'canplay');
+        if (!isCurrent()) return;
 
-      const startNow = this.ctx.currentTime;
-      this.scheduleScaledCurve(deck.fader.gain, 0, 1, startNow, fadeInSec, 'equal-power-in');
-      try {
+        this.scheduleScaledCurve(deck.fader.gain, 0, 1, this.ctx.currentTime, fadeInSec, 'equal-power-in');
         await audio.play();
-        if (deck.playToken !== myPlayToken || this.activeSongDeckId !== deckId) {
-          audio.pause();
-          return;
-        }
-        if (pressPerfNow !== undefined) {
-          this.lastLatencyMs = Math.round(performance.now() - pressPerfNow);
-        }
-      } catch {
-        // Autoplay or decode issue
+        if (!isCurrent()) return;
+        if (pressPerfNow !== undefined) this.lastLatencyMs = Math.round(performance.now() - pressPerfNow);
+      } else if (this.showConfig.behavior.demoSoundcheckMode) {
+        this.startDemoSongSynth(deck, song, fadeInSec, pressPerfNow);
+      } else {
+        throw new Error('Audio file missing');
       }
+    } catch {
+      if (isCurrent()) this.onSongFailed?.(songNumber);
       return;
     }
-
-    // Built-in Demo / Soundcheck Synth fallback when MP3s aren't loaded yet
-    if (this.showConfig.behavior.demoSoundcheckMode) {
-      if (deck.playToken !== myPlayToken || this.activeSongDeckId !== deckId) return;
-      this.startDemoSongSynth(deck, song, fadeInSec, pressPerfNow);
-    }
+    deck.hasStarted = true;
+    this.onSongStarted?.(songNumber);
   }
 
   private startDemoSongSynth(
@@ -855,6 +868,7 @@ export class LottoAudioEngine {
   }
 
   private stopSongDeckHardware(deck: SongDeckHardware) {
+    deck.hasStarted = false;
     try {
       deck.audio.pause();
     } catch {
@@ -1290,50 +1304,35 @@ export class LottoAudioEngine {
     if (!song.file || !song.fileExists) {
       return { ok: false, duration: null, seekDeltaSec: null, error: 'Файл отсутствует на диске' };
     }
-    const fileName = song.file;
     const cue = song.cue ?? 0;
     const audio = document.createElement('audio');
     audio.preload = 'metadata';
 
-    return new Promise((resolve) => {
-      let settled = false;
-      const done = (res: { ok: boolean; duration: number | null; seekDeltaSec: number | null; error?: string }) => {
-        if (settled) return;
-        settled = true;
-        audio.src = '';
-        resolve(res);
-      };
-
-      const timeout = setTimeout(() => done({ ok: false, duration: null, seekDeltaSec: null, error: 'Таймаут загрузки' }), 4000);
-
-      audio.onerror = () => {
-        clearTimeout(timeout);
-        done({ ok: false, duration: null, seekDeltaSec: null, error: 'Ошибка декодирования файла' });
-      };
-
-      audio.onloadedmetadata = () => {
-        const dur = Number.isFinite(audio.duration) ? audio.duration : null;
-        if (dur !== null && cue >= dur) {
-          clearTimeout(timeout);
-          done({ ok: false, duration: dur, seekDeltaSec: null, error: `Cue (${cue}с) больше длительности (${dur.toFixed(1)}с)` });
-          return;
-        }
-        audio.onseeked = () => {
-          clearTimeout(timeout);
-          const delta = Math.abs(audio.currentTime - cue);
-          done({
-            ok: delta <= 0.3,
-            duration: dur,
-            seekDeltaSec: Math.round(delta * 1000) / 1000,
-            error: delta > 0.3 ? `Погрешность seek ${delta.toFixed(2)}с (> 0.3с)` : undefined,
-          });
-        };
-        audio.currentTime = cue;
-      };
-
-      audio.src = `/media/songs/${encodeURIComponent(fileName)}`;
+    try {
+      audio.src = `/media/songs/${encodeURIComponent(song.file)}`;
       audio.load();
-    });
+      if (audio.readyState < 1) await waitForMediaEvent(audio, 'loadedmetadata');
+      const duration = Number.isFinite(audio.duration) ? audio.duration : null;
+      if (duration !== null && cue >= duration) {
+        return { ok: false, duration, seekDeltaSec: null, error: `Cue (${cue}с) за пределами трека (${duration.toFixed(1)}с)` };
+      }
+      if (Math.abs(audio.currentTime - cue) > 0.01) {
+        audio.currentTime = cue;
+        if (audio.seeking) await waitForMediaEvent(audio, 'seeked');
+      }
+      const delta = Math.abs(audio.currentTime - cue);
+      return {
+        ok: delta <= 0.3,
+        duration,
+        seekDeltaSec: Math.round(delta * 1000) / 1000,
+        error: delta > 0.3 ? `Погрешность seek ${delta.toFixed(2)}с (> 0.3с)` : undefined,
+      };
+    } catch {
+      return { ok: false, duration: null, seekDeltaSec: null, error: 'Ошибка загрузки аудио или перехода к точке старта' };
+    } finally {
+      audio.removeAttribute('src');
+      audio.load();
+    }
   }
 }
 
@@ -1348,9 +1347,14 @@ export class PflAudioEngine {
   private demoStop?: () => void;
   private demoStartedAt?: number;
   private demoStartOffset = 0;
+  private audition: AbortController | null = null;
 
-  public async play(song: SongEntry, startSec: number, pflDeviceId: string, demoMode: boolean) {
+  public async play(song: SongEntry, startSec: number, pflDeviceId: string, outputDeviceId: string, demoMode: boolean) {
     this.stop();
+    if (!pflDeviceId || pflDeviceId === 'default' || pflDeviceId === 'communications') {
+      throw new Error('Для PFL выберите отдельный выход на наушники в настройках.');
+    }
+    if (!song.fileExists && !demoMode) throw new Error('Аудиофайл для предпрослушки отсутствует.');
 
     if (!this.ctx) {
       this.ctx = new AudioContext({ latencyHint: 'interactive' });
@@ -1363,50 +1367,66 @@ export class PflAudioEngine {
       this.gainNode.connect(this.ctx.destination);
     }
 
-    if (this.ctx.state !== 'running') {
-      await this.ctx.resume();
-    }
-
     const ctxWithSink = this.ctx as AudioContext & { setSinkId?: (id: string) => Promise<void> };
-    if (pflDeviceId && typeof ctxWithSink.setSinkId === 'function') {
-      await ctxWithSink.setSinkId(pflDeviceId).catch(() => {});
+    if (typeof ctxWithSink.setSinkId !== 'function' || !navigator.mediaDevices) {
+      throw new Error('Этот браузер не может направить PFL на отдельный аудиовыход.');
     }
+    const audition = new AbortController();
+    const { signal } = audition;
+    this.audition = audition;
 
-    if (this.gainNode) {
-      this.gainNode.gain.setValueAtTime(dbToGain(song.gainDb ?? 0), this.ctx.currentTime);
+    try {
+      if (this.ctx.state !== 'running') await this.ctx.resume();
+      if (signal.aborted) return false;
+      const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput');
+      if (signal.aborted) return false;
+      const headphones = devices.find((d) => d.deviceId === pflDeviceId);
+      if (!headphones) throw new Error('Выбранный выход PFL недоступен. Переподключите наушники и проверьте настройки.');
+      const liveOutput = audioEngine.getOutputDeviceId() ?? outputDeviceId;
+      const pa = devices.find((d) => d.deviceId === (liveOutput || 'default'));
+      if (pflDeviceId === liveOutput || pflDeviceId === outputDeviceId ||
+          (headphones.groupId && headphones.groupId === pa?.groupId)) {
+        throw new Error('Для PFL и звука в зал нужны разные аудиовыходы.');
+      }
+      try {
+        await ctxWithSink.setSinkId(pflDeviceId);
+      } catch {
+        throw new Error('Не удалось переключить PFL на наушники. Проверьте выбранное устройство.');
+      }
+      if (signal.aborted) return false;
+      navigator.mediaDevices.addEventListener('devicechange', () => this.stop(), { signal });
+
+      this.gainNode?.gain.setValueAtTime(dbToGain(song.gainDb ?? 0), this.ctx.currentTime);
+      if (song.file && song.fileExists && this.audio) {
+        const audio = this.audio;
+        audio.src = `/media/songs/${encodeURIComponent(song.file)}`;
+        audio.load();
+        if (audio.readyState < 1) await waitForMediaEvent(audio, 'loadedmetadata', signal);
+        if (signal.aborted) return false;
+        if (Number.isFinite(audio.duration) && startSec >= audio.duration) {
+          throw new Error('Точка старта за пределами аудиофайла.');
+        }
+        audio.currentTime = Math.max(0, startSec);
+        if (audio.seeking) await waitForMediaEvent(audio, 'seeked', signal);
+        if (signal.aborted) return false;
+        await audio.play();
+        return !signal.aborted;
+      }
+
+      this.startDemo(startSec, song.n);
+      return true;
+    } catch (error) {
+      if (signal.aborted) return false;
+      this.stop();
+      throw error;
     }
+  }
 
-    if (song.file && song.fileExists && this.audio) {
-      const audio = this.audio;
-      audio.src = `/media/songs/${encodeURIComponent(song.file)}`;
-      audio.load();
-      await new Promise<void>((resolve) => {
-        let settled = false;
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          resolve();
-        };
-        const go = () => {
-          const safe = Number.isFinite(audio.duration)
-            ? Math.min(Math.max(0, startSec), Math.max(0, audio.duration - 0.5))
-            : Math.max(0, startSec);
-          audio.currentTime = safe;
-          finish();
-        };
-        audio.addEventListener('error', finish, { once: true });
-        if (audio.readyState >= 1) go();
-        else audio.addEventListener('loadedmetadata', go, { once: true });
-        setTimeout(finish, 4000);
-      });
-      await audio.play().catch(() => {});
-      return;
-    }
-
-    if (demoMode && this.ctx && this.gainNode) {
+  private startDemo(startSec: number, songNumber: number) {
+    if (this.ctx && this.gainNode) {
       const ctx = this.ctx;
       const now = ctx.currentTime;
-      const rootMidi = 50 + ((song.n * 5) % 17);
+      const rootMidi = 50 + ((songNumber * 5) % 17);
       const freq = 440 * Math.pow(2, (rootMidi - 69) / 12);
       const osc = ctx.createOscillator();
       osc.type = 'triangle';
@@ -1439,6 +1459,10 @@ export class PflAudioEngine {
     return this.audio?.currentTime ?? 0;
   }
 
+  public isPlaying(): boolean {
+    return this.demoStop !== undefined || Boolean(this.audio && !this.audio.paused && !this.audio.ended);
+  }
+
   public getDuration(fallbackDuration = 210): number {
     if (this.demoStartedAt !== undefined) {
       return fallbackDuration;
@@ -1464,6 +1488,8 @@ export class PflAudioEngine {
   }
 
   public stop() {
+    this.audition?.abort();
+    this.audition = null;
     try {
       this.audio?.pause();
     } catch {

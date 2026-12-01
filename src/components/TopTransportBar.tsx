@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import {
   AlertOctagon,
   ExternalLink,
@@ -9,6 +10,7 @@ import {
   Square,
   Unlock,
   Volume2,
+  VolumeX,
   Wrench,
 } from 'lucide-react';
 import { useShowStore } from '../store/useShowStore';
@@ -42,6 +44,13 @@ export function TopTransportBar({
     returnBg,
     nextBg,
   } = useShowStore();
+
+  const previousBgVolume = useRef(bgVolume || 0.85);
+  const bgMuted = bgVolume === 0;
+  const changeBgVolume = (level: number) => {
+    if (level > 0) previousBgVolume.current = level;
+    setBgVolume(level);
+  };
 
   const activeSong =
     engine.activeSongNumber !== null
@@ -77,7 +86,7 @@ export function TopTransportBar({
                 : isSongPlaying
                   ? 'В эфире песня'
                   : isBgPlaying
-                    ? 'Играет фон'
+                    ? (bgMuted ? 'Фон выключен' : 'Играет фон')
                     : 'Тишина (Panic)'}
               {show.behavior.demoSoundcheckMode ? ' · Саундчек' : ''}
             </span>
@@ -125,22 +134,32 @@ export function TopTransportBar({
               <SkipForward className="w-3.5 h-3.5" />
             </button>
 
-            <div className="hidden xl:flex items-center gap-1.5 pl-2 border-l border-[var(--md-sys-color-outline-variant)]/50">
-              <Volume2 className="w-3.5 h-3.5 text-[var(--md-sys-color-on-surface-variant)] shrink-0" />
-              <label className="sr-only" htmlFor="bg-volume-slider">
-                Громкость фона
-              </label>
-              <input
-                id="bg-volume-slider"
-                type="range"
-                min={0}
-                max={1}
-                step={0.02}
-                value={bgVolume}
-                onChange={(e) => setBgVolume(Number(e.target.value))}
-                style={{ background: bgSliderBg }}
-                className="m3-slider w-12 cursor-pointer"
-              />
+            <div className="flex items-center gap-1 pl-1.5 border-l border-[var(--md-sys-color-outline-variant)]/50">
+              <button
+                type="button"
+                onClick={() => changeBgVolume(bgMuted ? previousBgVolume.current : 0)}
+                aria-label={bgMuted ? 'Включить фон' : 'Выключить фон'}
+                title={bgMuted ? 'Включить фон' : 'Выключить фон'}
+                className={`h-8 w-8 rounded-full grid place-items-center cursor-pointer shrink-0 m3-transition focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] ${bgMuted ? 'bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)]' : 'hover:bg-[var(--md-sys-color-surface-container-highest)]'}`}
+              >
+                {bgMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+              <div className="hidden xl:flex items-center">
+                <label className="sr-only" htmlFor="bg-volume-slider">
+                  Громкость фона
+                </label>
+                <input
+                  id="bg-volume-slider"
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={bgVolume}
+                  onChange={(e) => changeBgVolume(Number(e.target.value))}
+                  style={{ background: bgSliderBg }}
+                  className="m3-slider w-12 cursor-pointer"
+                />
+              </div>
             </div>
           </div>
         </div>

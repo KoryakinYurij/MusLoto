@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_TIMINGS } from '../types/show';
 import {
+  confirmSongStarted,
   advanceClock,
   buildScaledCurve,
   createInitialEngineState,
@@ -21,6 +22,26 @@ import {
   undoLastCalled,
   unmarkCalledNumber,
 } from './stateMachine';
+
+test('a pending playback leaves history intact until the active deck starts', () => {
+  const ready = startShow(createInitialEngineState(), 1, DEFAULT_TIMINGS).state;
+  const pending = triggerSong(ready, {
+    songNumber: 47,
+    now: 3,
+    timings: DEFAULT_TIMINGS,
+    bgPauseMode: 'pause',
+    isValidSong: true,
+    deferCall: true,
+  }).state;
+  assert.deepEqual(pending.calledOrder, []);
+  assert.equal(pending.lastCalledNumber, null);
+  assert.equal(confirmSongStarted(pending, 12).state, pending);
+
+  const confirmed = confirmSongStarted(pending, 47, '2026-12-01T00:00:00Z').state;
+  assert.deepEqual(confirmed.calledOrder, [{ n: 47, calledAt: '2026-12-01T00:00:00Z' }]);
+  assert.equal(confirmed.lastCalledNumber, 47);
+  assert.equal(confirmSongStarted(confirmed, 47).state, confirmed);
+});
 
 test('scaled equal-power curve starts exactly at startVal and ends at endVal (zero click jump)', () => {
   const curveOut = buildScaledCurve(0.42, 0, 'equal-power-out', 128);
