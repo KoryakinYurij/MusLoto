@@ -42,6 +42,8 @@ const MIME_BY_EXT: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
+  '.lrc': 'text/plain; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
 };
 
 function ensureDirectories() {
@@ -51,6 +53,7 @@ function ensureDirectories() {
     path.join(MEDIA_DIR, 'songs'),
     path.join(MEDIA_DIR, 'background'),
     path.join(MEDIA_DIR, 'jingles'),
+    path.join(MEDIA_DIR, 'lyrics'),
     THEME_DIR,
   ]) {
     fs.mkdirSync(dir, { recursive: true });
@@ -504,6 +507,7 @@ async function startServer() {
       songs: list('songs'),
       background: list('background'),
       jingles: list('jingles'),
+      lyrics: list('lyrics'),
     });
   });
 

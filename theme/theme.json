@@ -1,25 +1,25 @@
 {
-  "id": "concert-slate-gold",
-  "name": "Концертный графит и золото",
+  "id": "new-year-champagne-spruce",
+  "name": "Новогоднее шампанское и ель",
   "background": {
-    "type": "gradient",
-    "value": "radial-gradient(ellipse at 50% 0%, #172033 0%, #0D111A 60%, #080B12 100%)",
-    "mediaUrl": null
+    "type": "image",
+    "value": "radial-gradient(ellipse at 50% 48%, #ECE4D7 0%, #E3D8C6 58%, #D5C7B0 100%)",
+    "mediaUrl": "/theme/new-year-bg.jpg"
   },
   "colors": {
-    "surface": "#141B29",
-    "surfaceBorder": "rgba(255, 255, 255, 0.08)",
-    "textPrimary": "#F8FAFC",
-    "textMuted": "#94A3B8",
-    "accent": "#EAB308",
-    "accentText": "#0B0F17",
-    "calledBg": "#1A2233",
-    "calledText": "#475569",
-    "calledStrike": "#EAB308",
-    "activeBg": "#10B981",
-    "activeText": "#062118",
-    "eqStart": "#EAB308",
-    "eqEnd": "#10B981"
+    "surface": "rgba(255, 250, 242, 0.90)",
+    "surfaceBorder": "rgba(176, 138, 66, 0.34)",
+    "textPrimary": "#153B2E",
+    "textMuted": "#4B554E",
+    "accent": "#C69538",
+    "accentText": "#1A1E1B",
+    "calledBg": "#D4A442",
+    "calledText": "#182921",
+    "calledStrike": "rgba(21, 59, 46, 0.28)",
+    "activeBg": "#153B2E",
+    "activeText": "#FAF4E8",
+    "eqStart": "#C69538",
+    "eqEnd": "#153B2E"
   },
   "fonts": {
     "display": "'Manrope', sans-serif",

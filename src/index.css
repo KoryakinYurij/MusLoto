@@ -157,6 +157,65 @@ input[type='range'].m3-slider::-moz-range-thumb {
   animation: error-flash 0.45s ease-in-out;
 }
 
+/* New Year Display (M12) — compositor-only transform/opacity motion */
+@keyframes ny-ornament-sway-a {
+  0%, 100% {
+    transform: rotate(-1.5deg);
+  }
+  50% {
+    transform: rotate(1.5deg);
+  }
+}
+
+@keyframes ny-ornament-sway-b {
+  0%, 100% {
+    transform: rotate(1.2deg);
+  }
+  50% {
+    transform: rotate(-1.4deg);
+  }
+}
+
+@keyframes ny-ornament-sway-c {
+  0%, 100% {
+    transform: rotate(-1.1deg);
+  }
+  50% {
+    transform: rotate(1.3deg);
+  }
+}
+
+@keyframes ny-latest-halo {
+  0%, 100% {
+    opacity: 0.42;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.86;
+    transform: scale(1.03);
+  }
+}
+
+.ny-ornament-sway-a {
+  animation: ny-ornament-sway-a 7.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.ny-ornament-sway-b {
+  animation: ny-ornament-sway-b 8.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.ny-ornament-sway-c {
+  animation: ny-ornament-sway-c 6.9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.ny-latest-halo {
+  animation: ny-latest-halo 2.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

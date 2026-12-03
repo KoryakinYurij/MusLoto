@@ -9,7 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "prepare-media": "tsx scripts/prepare-media.ts",
-    "test": "tsx --test src/engine/stateMachine.test.ts src/utils/mdParser.test.ts",
+    "test": "tsx --test src/engine/stateMachine.test.ts src/utils/mdParser.test.ts src/display/previewState.test.ts src/display/boardHelpers.test.ts src/display/barrel3dMath.test.ts src/display/lyricsParser.test.ts",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
   },
@@ -19,6 +19,7 @@
     "@fontsource/manrope": "^5.3.0",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
+    "@types/three": "^0.187.0",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.1.1",
     "dotenv": "^17.2.3",
@@ -27,6 +28,7 @@
     "motion": "^12.23.24",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "three": "^0.187.0",
     "vite": "^8.3.0",
     "ws": "^8.23.1",
     "zustand": "^5.1.0"
